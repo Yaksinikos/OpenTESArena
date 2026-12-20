@@ -5,6 +5,7 @@
 #include "ArenaSave.h"
 
 #include "components/debug/Debug.h"
+#include "components/utilities/File.h"
 
 namespace ArenaSave
 {
@@ -17,7 +18,12 @@ namespace ArenaSave
 	const std::string SAVEGAME_FILENAME = "SAVEGAME";
 	const std::string SPELLS_FILENAME = "SPELLS";
 	const std::string SPELLSG_FILENAME = "SPELLSG";
-	const std::string STATE_FILENAME = "STATE";
+
+	// The original game stores main quest level states in "STATES.0x". Older versions of this
+	// engine looked for the singular "STATE.0x", which never existed, so it's kept as a fallback
+	// for loading (see ArenaSave::loadSTATE) but never written.
+	const std::string STATES_FILENAME = "STATES";
+	const std::string STATES_FILENAME_LEGACY = "STATE";
 }
 
 namespace
@@ -52,6 +58,17 @@ namespace
 			// Using heap-allocated objects to avoid stack warnings.
 			std::vector<uint8_t> buffer(T::SIZE);
 			ifs.read(reinterpret_cast<char*>(buffer.data()), buffer.size());
+
+			// The buffer is zero-filled when allocated, so a record that's shorter than expected
+			// would silently become a valid-looking object with empty fields. Reject it instead.
+			const std::streamsize bytesRead = ifs.gcount();
+			if (bytesRead != static_cast<std::streamsize>(buffer.size()))
+			{
+				DebugLogErrorFormat("\"%s\" has %lld of %lld bytes.",
+					filename.c_str(), static_cast<long long>(bytesRead),
+					static_cast<long long>(buffer.size()));
+				return nullptr;
+			}
 
 			auto obj = std::make_unique<T>();
 			obj->init(buffer.data());
@@ -187,8 +204,16 @@ std::unique_ptr<ArenaTypes::Spellsg> ArenaSave::loadSPELLSG(const std::string &s
 std::unique_ptr<ArenaTypes::MQLevelState> ArenaSave::loadSTATE(
 	const std::string &savePath, int index)
 {
-	return loadBinary<ArenaTypes::MQLevelState>(
-		savePath + ArenaSave::STATE_FILENAME + makeSaveExtension(index));
+	const std::string extension = makeSaveExtension(index);
+	std::string filename = savePath + ArenaSave::STATES_FILENAME + extension;
+
+	// Fall back to the name used by older versions of this engine, if the real one is absent.
+	if (!File::exists(filename.c_str()))
+	{
+		filename = savePath + ArenaSave::STATES_FILENAME_LEGACY + extension;
+	}
+
+	return loadBinary<ArenaTypes::MQLevelState>(filename);
 }
 
 void ArenaSave::saveAUTOMAP(const std::string &savePath, int index,
@@ -267,7 +292,7 @@ void ArenaSave::saveSTATE(const std::string &savePath, int index,
 	const ArenaTypes::MQLevelState &data)
 {
 	const std::string filename = savePath +
-		ArenaSave::STATE_FILENAME + makeSaveExtension(index);
+		ArenaSave::STATES_FILENAME + makeSaveExtension(index);
 
 	DebugNotImplemented();
 }
